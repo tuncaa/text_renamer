@@ -17,3 +17,4 @@ __pycache__/
 # Runtime-generated files
 text_renamer_history.txt
 renamelist_*.txt
+shell/build/

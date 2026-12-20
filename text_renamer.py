@@ -14,6 +14,7 @@ UTF-8 対応エディタで開くと置換文字 U+FFFD に化け、保存時に
 【使い方】
   フォルダやファイルを同じフォルダの text_renamer.bat に
   ドラッグ＆ドロップして実行できます。
+  .mkv ファイルだけを対象にする場合は text_renamer_mkv.bat を使用します。
   python text_renamer.py <ファイルまたはフォルダ> ...
     (複数指定可。フォルダ指定時は中のファイルを再帰的に列挙)
   python text_renamer.py
@@ -109,6 +110,12 @@ def normalize_argument(argument):
     return argument
 
 
+def read_manifest_targets(path):
+    """NUL 区切りの UTF-8 マニフェストから対象パスを読み込む"""
+    with open(path, "r", encoding="utf-8-sig") as f:
+        return [target for target in f.read().split("\0") if target]
+
+
 def wait_for_file_save(path, editor_process):
     """一覧ファイルの保存を検知するまで待つ"""
     initial_stat = os.stat(path)
@@ -127,19 +134,25 @@ def wait_for_file_save(path, editor_process):
         time.sleep(0.5)
 
 
-def collect_files(targets):
+def collect_files(targets, extension=None):
     """引数 (ファイル/フォルダ) から対象パスの一覧を収集する"""
     files = []
     include_subfolders = should_include_subfolders()
+
+    def is_target_file(name):
+        return extension is None or os.path.splitext(name)[1].lower() == extension
+
     for t in targets:
         if os.path.isdir(t):
             for root, dirs, names in os.walk(t):
                 if not include_subfolders:
                     dirs.clear()
                 for n in names:
-                    files.append(os.path.join(root, n))
+                    if is_target_file(n):
+                        files.append(os.path.join(root, n))
         elif os.path.exists(t):
-            files.append(t)
+            if is_target_file(t):
+                files.append(t)
         else:
             print(f"警告: {t} は存在しないため無視しました")
     return sorted(files)
@@ -215,7 +228,25 @@ def rollback_last_renames():
 
 
 def main():
-    targets = [normalize_argument(argument) for argument in sys.argv[1:]]
+    arguments = [normalize_argument(argument) for argument in sys.argv[1:]]
+    mkv_only = "--mkv-only" in arguments
+    arguments = [argument for argument in arguments if argument != "--mkv-only"]
+    manifest_path = None
+    if "--manifest" in arguments:
+        if len(arguments) != 2 or arguments[0] != "--manifest":
+            print("エラー: --manifest の後にマニフェストファイルを1つ指定してください")
+            sys.exit(1)
+        manifest_path = arguments[1]
+        try:
+            targets = read_manifest_targets(manifest_path)
+        finally:
+            if os.path.exists(manifest_path):
+                os.remove(manifest_path)
+        if not targets:
+            print("エラー: マニフェストに対象パスがありません")
+            sys.exit(1)
+    else:
+        targets = arguments
     if targets == ["--rollback"]:
         rollback_last_renames()
         return
@@ -232,7 +263,7 @@ def main():
             sys.exit(1)
         targets = [target_dir]
 
-    files = collect_files(targets)
+    files = collect_files(targets, extension=".mkv" if mkv_only else None)
     if not files:
         print("対象ファイルがありません")
         sys.exit(1)
